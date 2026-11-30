@@ -62,7 +62,7 @@ Checks:
 
 ```sh
 ruff check . && ruff format --check .
-mypy .
+mypy face_core app scripts tests
 pytest                            # needs the PostgreSQL from .env
 ```
 
