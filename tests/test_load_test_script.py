@@ -36,10 +36,15 @@ def test_summary_counts_statuses_and_busy_responses() -> None:
     assert summary["requests_per_second"] == 2.0
     assert summary["status_codes"] == {"200": 2, "500": 1}
     assert summary["busy_503_seen"] == 2
+    assert summary["network_retries"] == 0
     assert summary["max_ms"] == 300.0
     assert not load_test.all_succeeded(results)
     assert load_test.all_succeeded(results[:2])
     assert not load_test.all_succeeded([])
+
+
+async def _no_sleep(seconds: float) -> None:
+    return None
 
 
 async def _send(handler: object, retries: int = 5) -> object:
@@ -73,12 +78,48 @@ async def test_gives_up_after_the_retry_limit() -> None:
     assert result.busy_responses == 2  # type: ignore[attr-defined]
 
 
-async def test_network_errors_are_reported_not_raised() -> None:
+async def test_persistent_network_errors_are_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(load_test.asyncio, "sleep", _no_sleep)
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    result = await _send(handler)
+    result = await _send(handler, retries=2)
     assert result.status == "error:ConnectError"  # type: ignore[attr-defined]
+    assert result.network_retries == 2  # type: ignore[attr-defined]
+
+
+async def test_a_dropped_connection_is_retried_with_the_same_idempotency_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(load_test.asyncio, "sleep", _no_sleep)
+    keys: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["Idempotency-Key"])
+        if len(keys) == 1:
+            raise httpx.ReadError("reset by peer")
+        return httpx.Response(200, json={})
+
+    result = await _send(handler)
+    assert result.status == "200"  # type: ignore[attr-defined]
+    assert result.network_retries == 1  # type: ignore[attr-defined]
+    assert len(keys) == 2
+    assert keys[0] == keys[1]
+
+
+async def test_each_logical_request_gets_its_own_key() -> None:
+    keys: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        keys.add(request.headers["Idempotency-Key"])
+        return httpx.Response(200, json={})
+
+    await _send(handler)
+    await _send(handler)
+    assert len(keys) == 2
 
 
 @pytest.mark.parametrize("header", ["abc", ""])
