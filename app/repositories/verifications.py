@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, tuple_
+from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import AppError
 from app.models import Subject, Verification
@@ -55,6 +56,29 @@ class VerificationRepository:
         self._session.add(verification)
         await self._session.flush()
         return verification
+
+    async def get_by_idempotency_key(self, client_id: uuid.UUID, key: str) -> Verification | None:
+        result = await self._session.execute(
+            select(Verification).where(
+                Verification.client_id == client_id, Verification.idempotency_key == key
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def save(self, verification: Verification) -> Verification | None:
+        """Store and commit. If the idempotency key was taken in the meantime (a concurrent
+        request with the same key), nothing is stored and the winning row is returned."""
+        self._session.add(verification)
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            await self._session.rollback()
+            if verification.idempotency_key is None:
+                raise
+            return await self.get_by_idempotency_key(
+                verification.client_id, verification.idempotency_key
+            )
+        return None
 
     async def get(self, client_id: uuid.UUID, verification_id: uuid.UUID) -> Verification | None:
         result = await self._session.execute(
