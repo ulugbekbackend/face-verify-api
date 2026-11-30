@@ -7,6 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from typing import TYPE_CHECKING, Protocol
 
+from app.core.errors import AppError
 from app.workers import tasks
 
 if TYPE_CHECKING:
@@ -36,6 +37,12 @@ class ProcessPoolRunner:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._pool: ProcessPoolExecutor | None = None
+        self._in_flight = 0
+
+    @property
+    def waiting(self) -> int:
+        """Tasks submitted but not yet running (everything beyond the busy workers)."""
+        return max(0, self._in_flight - self._settings.workers)
 
     async def start(self) -> None:
         settings = self._settings
@@ -57,14 +64,24 @@ class ProcessPoolRunner:
             pool, self._pool = self._pool, None
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
 
-    async def _run[T](self, function: object, *args: object) -> T:
+    async def _run[T](self, function: object, *args: object, admit: bool = True) -> T:
         if self._pool is None:
             raise RuntimeError("Worker pool is not started")
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._pool, function, *args)  # type: ignore[arg-type]
+        if admit and self.waiting >= self._settings.max_queue:
+            raise AppError(
+                "server_busy",
+                "The server is busy, retry shortly",
+                {"queue_limit": self._settings.max_queue},
+            )
+        self._in_flight += 1
+        try:
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(self._pool, function, *args)  # type: ignore[arg-type]
+        finally:
+            self._in_flight -= 1
 
     async def ping(self) -> tuple[str, str]:
-        return await self._run(tasks.ping_task)
+        return await self._run(tasks.ping_task, admit=False)
 
     async def detect(self, data: bytes) -> DetectOutcome:
         return await self._run(tasks.detect_task, data)
