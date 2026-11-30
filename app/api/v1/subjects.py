@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, UploadFile
+from fastapi import APIRouter, Depends, Header, Response, UploadFile
 
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, StorageDep
 from app.api.uploads import read_image
 from app.core.security import get_current_client
 from app.models import ApiClient
 from app.schemas.subject import EnrollResponse, SubjectVerifyResponse
+from app.services.idempotency import REPLAY_HEADER
 from app.services.subject_service import SubjectService
 
 router = APIRouter(prefix="/subjects", tags=["subjects"])
@@ -41,11 +42,19 @@ async def verify_subject(
     runner: RunnerDep,
     settings: SettingsDep,
     storage: StorageDep,
+    response: Response,
+    idempotency_key: Annotated[str | None, Header(min_length=1, max_length=255)] = None,
 ) -> SubjectVerifyResponse:
-    """Compare one photo with a subject's enrolled faces."""
+    """Compare one photo with a subject's enrolled faces.
+
+    With an ``Idempotency-Key`` header, a repeated request returns the stored result.
+    """
     data = await read_image(image, settings.max_image_bytes)
     service = SubjectService(session, runner, settings, storage)
-    return await service.verify(client.id, external_id, data)
+    result, replayed = await service.verify(client.id, external_id, data, idempotency_key)
+    if replayed:
+        response.headers[REPLAY_HEADER] = "true"
+    return result
 
 
 @router.delete("/{external_id}", status_code=204)

@@ -13,6 +13,7 @@ from app.repositories.subjects import SubjectRepository
 from app.repositories.verifications import VerificationRepository
 from app.schemas.subject import EnrollResponse, SubjectVerifyResponse, TemplateOut
 from app.services.decision import decide
+from app.services.idempotency import check_same_request, replayed_error
 from app.services.verify_service import FACE_STATUSES
 
 if TYPE_CHECKING:
@@ -91,18 +92,36 @@ class SubjectService:
         )
 
     async def verify(
-        self, client_id: uuid.UUID, external_id: str, data: bytes
-    ) -> SubjectVerifyResponse:
-        """Compare one photo with the subject's references; the best score wins."""
+        self,
+        client_id: uuid.UUID,
+        external_id: str,
+        data: bytes,
+        idempotency_key: str | None = None,
+    ) -> tuple[SubjectVerifyResponse, bool]:
+        """Compare one photo with the subject's references; the best score wins.
+
+        Returns the result and whether it is a replay of an earlier request.
+        """
+        image_hash = hashlib.sha256(data).hexdigest()
+        if idempotency_key:
+            existing = await self._verifications.get_by_idempotency_key(client_id, idempotency_key)
+            if existing is not None:
+                return self._replay(existing, image_hash), True
+
         started = time.perf_counter()
         verification = Verification(
-            client_id=client_id, type="subject", image1_sha256=hashlib.sha256(data).hexdigest()
+            client_id=client_id,
+            type="subject",
+            image1_sha256=image_hash,
+            idempotency_key=idempotency_key or None,
         )
 
         subject = await self._subjects.get_active(client_id, external_id)
         if subject is None:
             await self._fail(verification, started, "subject_not_found", "Subject not found")
         verification.subject_id = subject.id
+        subject_id = subject.id
+        await self._session.commit()  # do not hold a DB connection while the image is processed
 
         outcome = await self._runner.embed(data)
         verification.model_name = outcome.model_name
@@ -117,7 +136,7 @@ class SubjectService:
                 error.details if error else None,
             )
 
-        templates = await self._subjects.templates(subject.id)
+        templates = await self._subjects.templates(subject_id)
         compatible = [
             t
             for t in templates
@@ -155,20 +174,10 @@ class SubjectService:
         verification.decision = decision
         verification.is_match = decision == "match"
         verification.duration_ms = int((time.perf_counter() - started) * 1000)
-        await self._verifications.add(verification)
-        await self._session.commit()
-        return SubjectVerifyResponse(
-            id=verification.id,
-            subject_id=subject.id,
-            is_match=decision == "match",
-            score=score,
-            threshold=threshold,
-            decision=decision,
-            model_name=outcome.model_name,
-            model_version=outcome.model_version,
-            duration_ms=verification.duration_ms,
-            templates_compared=len(compatible),
-        )
+        winner = await self._verifications.save(verification)
+        if winner is not None:
+            return self._replay(winner, image_hash), True
+        return self._response(verification, templates_compared=len(compatible)), False
 
     async def delete(self, client_id: uuid.UUID, external_id: str) -> None:
         """Remove the subject's reference faces and mark the subject deleted."""
@@ -179,6 +188,31 @@ class SubjectService:
         await self._subjects.soft_delete(subject)
         await self._session.commit()
         await self._delete_files(keys)
+
+    def _replay(self, existing: Verification, image_hash: str) -> SubjectVerifyResponse:
+        check_same_request(existing, type="subject", image1_sha256=image_hash, image2_sha256=None)
+        if existing.status != "success":
+            raise replayed_error(existing)
+        return self._response(existing)
+
+    @staticmethod
+    def _response(
+        verification: Verification, templates_compared: int | None = None
+    ) -> SubjectVerifyResponse:
+        if verification.subject_id is None:
+            raise AppError("internal_error", "Verification has no subject")
+        return SubjectVerifyResponse(
+            id=verification.id,
+            subject_id=verification.subject_id,
+            is_match=bool(verification.is_match),
+            score=verification.score or 0.0,
+            threshold=verification.threshold or 0.0,
+            decision=verification.decision,
+            model_name=verification.model_name or "",
+            model_version=verification.model_version or "",
+            duration_ms=verification.duration_ms,
+            templates_compared=templates_compared,
+        )
 
     async def _fail(
         self,
@@ -192,8 +226,9 @@ class SubjectService:
         verification.status = code if code in FACE_STATUSES else "error"
         verification.error_code = code
         verification.duration_ms = int((time.perf_counter() - started) * 1000)
-        await self._verifications.add(verification)
-        await self._session.commit()
+        winner = await self._verifications.save(verification)
+        if winner is not None:
+            raise replayed_error(winner)
         raise AppError(code, message, details)
 
     async def _delete_files(self, keys: list[str]) -> None:

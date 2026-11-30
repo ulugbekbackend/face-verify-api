@@ -25,4 +25,4 @@ class EnrollResponse(BaseModel):
 
 class SubjectVerifyResponse(VerifyResponse):
     subject_id: uuid.UUID
-    templates_compared: int
+    templates_compared: int | None = None  # unknown when an earlier result is replayed
