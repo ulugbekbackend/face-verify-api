@@ -27,3 +27,4 @@ addopts = "-ra"
 
 [tool.coverage.run]
 source = ["face_core", "app/services"]
+concurrency = ["greenlet", "thread"]
