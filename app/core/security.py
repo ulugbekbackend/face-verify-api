@@ -11,6 +11,7 @@ from fastapi import Header, Request
 
 from app.api.deps import SessionDep
 from app.core.errors import AppError
+from app.core.log import set_request_client
 from app.models import ApiClient
 from app.repositories.clients import ClientRepository
 
@@ -35,6 +36,9 @@ async def get_current_client(
     client = await ClientRepository(session).get_by_key_hash(hash_api_key(x_api_key))
     if client is None or not client.is_active:
         raise AppError("unauthorized", "Invalid or inactive API key")
+    # End the read transaction now so the DB connection is not held while images are processed.
+    await session.commit()
+    set_request_client(str(client.id))
     return client
 
 

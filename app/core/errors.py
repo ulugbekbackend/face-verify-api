@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.log import REQUEST_ID_HEADER, request_id_var
+
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
@@ -25,6 +27,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "subject_not_found": 404,
     "not_found": 404,
     "model_mismatch": 409,
+    "idempotency_conflict": 409,
     "unauthorized": 401,
     "rate_limited": 429,
     "server_busy": 503,
@@ -41,12 +44,14 @@ class AppError(Exception):
         message: str,
         details: dict[str, Any] | None = None,
         status_code: int | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.details = details or {}
         self.status_code = status_code or STATUS_BY_CODE.get(code, 400)
+        self.headers = headers or {}
 
 
 def error_response(
@@ -57,13 +62,16 @@ def error_response(
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = {"error": {"code": code, "message": message, "details": details or {}}}
-    return JSONResponse(status_code=status_code, content=body, headers=headers)
+    all_headers = {REQUEST_ID_HEADER: request_id_var.get(), **(headers or {})}
+    return JSONResponse(status_code=status_code, content=body, headers=all_headers)
 
 
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        headers = {"Retry-After": "1"} if exc.code == "server_busy" else None
+        headers = dict(exc.headers)
+        if exc.code == "server_busy":
+            headers.setdefault("Retry-After", "1")
         return error_response(exc.status_code, exc.code, exc.message, exc.details, headers)
 
     @app.exception_handler(RequestValidationError)
