@@ -1,0 +1,40 @@
+# Virtual environment
+venv/
+.venv/
+
+# Secrets
+.env
+.env.local
+.env.production
+*.pem
+*.key
+secrets/
+
+# Models, data, face images and embeddings
+models/
+data/
+
+# Internal docs and local Claude files (never committed)
+docs/
+hujjatlar/
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
