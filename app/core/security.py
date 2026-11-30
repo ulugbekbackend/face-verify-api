@@ -1,0 +1,52 @@
+"""API key generation, hashing and the authentication dependencies."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from typing import Annotated
+
+from fastapi import Header, Request
+
+from app.api.deps import SessionDep
+from app.core.errors import AppError
+from app.models import ApiClient
+from app.repositories.clients import ClientRepository
+
+KEY_PREFIX = "fva_"
+
+
+def generate_api_key() -> str:
+    return KEY_PREFIX + secrets.token_urlsafe(32)
+
+
+def hash_api_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def get_current_client(
+    session: SessionDep,
+    x_api_key: Annotated[str | None, Header()] = None,
+) -> ApiClient:
+    """Resolve the calling client from ``X-API-Key``; reject unknown or disabled keys."""
+    if not x_api_key:
+        raise AppError("unauthorized", "Missing X-API-Key header")
+    client = await ClientRepository(session).get_by_key_hash(hash_api_key(x_api_key))
+    if client is None or not client.is_active:
+        raise AppError("unauthorized", "Invalid or inactive API key")
+    return client
+
+
+async def require_admin(
+    request: Request,
+    x_admin_key: Annotated[str | None, Header()] = None,
+) -> None:
+    """Allow only requests carrying the ``ADMIN_API_KEY``; disabled when it is unset."""
+    expected = request.app.state.settings.admin_api_key
+    if expected is None:
+        raise AppError("not_found", "Not found")
+    if not x_admin_key or not hmac.compare_digest(
+        x_admin_key.encode(), expected.get_secret_value().encode()
+    ):
+        raise AppError("unauthorized", "Invalid admin key")
