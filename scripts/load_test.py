@@ -1,7 +1,8 @@
 """Fire many parallel /v1/verify requests and report timing and status codes.
 
-The server answers 503 + Retry-After when its queue is full; by default this script
-waits and retries, like a well-behaved client, and reports how often that happened.
+The server answers 503 + Retry-After when its queue is full. Like a well-behaved client,
+this script waits and retries, and it also retries dropped connections. Every logical
+request carries its own Idempotency-Key, so a retry can never be processed twice.
 
 Usage:
     python scripts/load_test.py --url <base-url> --api-key <key> \
@@ -16,6 +17,7 @@ import argparse
 import asyncio
 import statistics
 import time
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,7 @@ class Result:
     status: str  # HTTP status code, or "error:<ExceptionName>"
     latency_ms: float  # total time including any waiting between retries
     busy_responses: int  # how many 503s were received before the final answer
+    network_retries: int = 0  # dropped connections that were retried
 
 
 def percentile(values: list[float], pct: float) -> float:
@@ -47,6 +50,7 @@ def summarize(results: list[Result], wall_seconds: float) -> dict[str, object]:
         "max_ms": round(max(latencies), 1) if latencies else 0.0,
         "status_codes": dict(Counter(r.status for r in results)),
         "busy_503_seen": sum(r.busy_responses for r in results),
+        "network_retries": sum(r.network_retries for r in results),
     }
 
 
@@ -64,6 +68,8 @@ async def _one(
 ) -> Result:
     started = time.perf_counter()
     busy = 0
+    network = 0
+    headers = {**headers, "Idempotency-Key": uuid.uuid4().hex}
     async with semaphore:
         for attempt in range(max_retries + 1):
             files = {
@@ -74,7 +80,11 @@ async def _one(
                 response = await client.post(url, files=files, headers=headers)
             except httpx.HTTPError as exc:
                 status = f"error:{type(exc).__name__}"
-                break
+                if attempt == max_retries:
+                    break
+                network += 1
+                await asyncio.sleep(min(1.0, 0.1 * (attempt + 1)))
+                continue
             status = str(response.status_code)
             if response.status_code != 503 or attempt == max_retries:
                 break
@@ -84,7 +94,7 @@ async def _one(
             except ValueError:
                 delay = 1.0
             await asyncio.sleep(delay)
-    return Result(status, (time.perf_counter() - started) * 1000, busy)
+    return Result(status, (time.perf_counter() - started) * 1000, busy, network)
 
 
 async def run(args: argparse.Namespace) -> tuple[list[Result], float]:
