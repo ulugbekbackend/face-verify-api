@@ -16,11 +16,12 @@ plugins = ["pydantic.mypy"]
 exclude = ["venv/", "migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["cv2.*", "insightface.*"]
+module = ["cv2.*", "insightface.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-ra"
 
