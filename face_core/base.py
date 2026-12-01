@@ -65,8 +65,11 @@ class FaceEngine(ABC):
     def embed(self, image: Image, face: Face) -> Embedding:
         """Return an L2-normalised embedding for a detected face."""
 
-    def embed_single(self, image: Image) -> EmbedResult:
-        """Require exactly one good-quality face and embed it."""
+    def embed_single(self, image: Image, scale: float = 1.0) -> EmbedResult:
+        """Require exactly one good-quality face and embed it.
+
+        ``scale`` is the image size relative to the original photo (see ``assess_quality``).
+        """
         faces = self.detect(image)
         if not faces:
             raise NoFaceError("No face found in the image")
@@ -75,7 +78,7 @@ class FaceEngine(ABC):
                 raise MultipleFacesError(len(faces))
             faces = [max(faces, key=lambda f: f.area)]
         face = faces[0]
-        report = assess_quality(image, face, self.quality)
+        report = assess_quality(image, face, self.quality, scale)
         if not report.ok:
             raise LowQualityError(report.reasons, report.metrics)
         return EmbedResult(

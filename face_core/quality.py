@@ -42,24 +42,34 @@ def _clip01(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
-def assess_quality(image: Image, face: Face, config: QualityConfig | None = None) -> QualityReport:
-    """Check a detected face and return every reason it is not good enough."""
+def assess_quality(
+    image: Image, face: Face, config: QualityConfig | None = None, scale: float = 1.0
+) -> QualityReport:
+    """Check a detected face and return every reason it is not good enough.
+
+    ``scale`` is the size of ``image`` relative to the original photo (below 1 when it was
+    decoded reduced). The face width is judged and reported in original pixels.
+    """
     cfg = config or QualityConfig()
     reasons: list[str] = []
     x, y, w, h = face.bbox
+    face_width = w / scale
 
     height, width = image.shape[:2]
     x0, y0 = max(0, int(x)), max(0, int(y))
     x1, y1 = min(width, int(x + w)), min(height, int(y + h))
     crop = image[y0:y1, x0:x1]
 
-    metrics: dict[str, float] = {"face_width": float(w), "detector_score": float(face.score)}
+    metrics: dict[str, float] = {
+        "face_width": float(face_width),
+        "detector_score": float(face.score),
+    }
     sub_scores = [
-        _clip01(w / (cfg.min_face_width * 1.5)),
+        _clip01(face_width / (cfg.min_face_width * 1.5)),
         _clip01(face.score),
     ]
 
-    if w < cfg.min_face_width:
+    if face_width < cfg.min_face_width:
         reasons.append("face_too_small")
     if face.score < cfg.min_detector_score:
         reasons.append("low_detector_confidence")

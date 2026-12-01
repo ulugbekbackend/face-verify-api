@@ -47,3 +47,11 @@ def test_tilted_head_is_rejected() -> None:
     face = make_face()
     face.landmarks[1][1] += 0.4 * face.bbox[3]  # one eye much lower than the other
     assert "head_tilted" in assess_quality(textured_image(), face).reasons
+
+
+def test_face_width_is_judged_in_original_pixels() -> None:
+    face = make_face(w=50, h=50)
+    assert "face_too_small" in assess_quality(textured_image(), face).reasons
+    report = assess_quality(textured_image(), face, scale=0.5)  # 100 px in the original photo
+    assert "face_too_small" not in report.reasons
+    assert report.metrics["face_width"] == 100
