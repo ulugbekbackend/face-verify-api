@@ -7,7 +7,13 @@ import numpy as np
 import pytest
 
 from face_core import EngineNotAvailableError, InvalidImageError, get_engine
-from face_core.image import decode_image, ensure_bgr, limit_width, read_image_size
+from face_core.image import (
+    decode_for_analysis,
+    decode_image,
+    ensure_bgr,
+    limit_width,
+    read_image_size,
+)
 
 
 def test_decode_valid_png() -> None:
@@ -94,3 +100,35 @@ def test_decode_pixel_limit_is_adjustable() -> None:
     assert decode_image(data, max_pixels=600).shape == (20, 30, 3)
     with pytest.raises(InvalidImageError):
         decode_image(data, max_pixels=599)
+
+
+def _blank(extension: str, width: int, height: int = 100) -> bytes:
+    return _encode(extension, width, height)
+
+
+@pytest.mark.parametrize(("width", "scale"), [(3000, 0.5), (6000, 0.25), (12000, 0.125)])
+def test_large_jpeg_is_decoded_reduced(width: int, scale: float) -> None:
+    image, actual = decode_for_analysis(_blank(".jpg", width))
+    assert actual == pytest.approx(scale, abs=0.001)
+    assert image.shape[1] == pytest.approx(width * scale, abs=1)
+
+
+@pytest.mark.parametrize("width", [800, 2559])
+def test_small_jpeg_is_decoded_fully(width: int) -> None:
+    image, scale = decode_for_analysis(_blank(".jpg", width))
+    assert scale == 1.0
+    assert image.shape[1] == width
+
+
+def test_large_png_is_decoded_fully() -> None:
+    image, scale = decode_for_analysis(_blank(".png", 4000))
+    assert scale == 1.0
+    assert image.shape[1] == 4000
+
+
+def test_decode_for_analysis_refuses_huge_jpeg() -> None:
+    data = bytearray(_blank(".jpg", 3000))
+    sof = data.index(b"\xff\xc0")
+    data[sof + 5 : sof + 9] = (30000).to_bytes(2, "big") + (30000).to_bytes(2, "big")
+    with pytest.raises(InvalidImageError, match="too large"):
+        decode_for_analysis(bytes(data))
