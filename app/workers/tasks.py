@@ -13,7 +13,7 @@ import cv2
 
 from app.workers.results import DetectOutcome, EmbedOutcome, ErrorInfo, FaceInfo, PairOutcome
 from face_core import FaceError, assess_quality, get_engine
-from face_core.image import decode_image
+from face_core.image import decode_for_analysis
 
 if TYPE_CHECKING:
     from face_core import FaceEngine
@@ -38,6 +38,14 @@ def _elapsed_ms(start: float) -> int:
     return int((time.perf_counter() - start) * 1000)
 
 
+def _original_bbox(
+    bbox: tuple[float, float, float, float], scale: float
+) -> tuple[float, float, float, float]:
+    """Boxes are found on the (possibly reduced) decoded image; clients get original pixels."""
+    x, y, w, h = bbox
+    return x / scale, y / scale, w / scale, h / scale
+
+
 def _error(exc: FaceError, **extra: Any) -> ErrorInfo:
     return ErrorInfo(exc.code, exc.message, {**exc.details, **extra})
 
@@ -51,13 +59,13 @@ def detect_task(data: bytes) -> DetectOutcome:
     engine = _engine()
     start = time.perf_counter()
     try:
-        image = decode_image(data)
+        image, scale = decode_for_analysis(data)
         faces = []
         for face in engine.detect(image):
-            report = assess_quality(image, face, engine.quality)
+            report = assess_quality(image, face, engine.quality, scale)
             faces.append(
                 FaceInfo(
-                    bbox=face.bbox,
+                    bbox=_original_bbox(face.bbox, scale),
                     detection_score=face.score,
                     quality_ok=report.ok,
                     quality_score=report.score,
@@ -76,7 +84,8 @@ def verify_pair_task(first: bytes, second: bytes) -> PairOutcome:
     embeddings = []
     for index, data in enumerate((first, second), start=1):
         try:
-            embeddings.append(engine.embed_single(decode_image(data)).embedding)
+            image, scale = decode_for_analysis(data)
+            embeddings.append(engine.embed_single(image, scale).embedding)
         except FaceError as exc:
             return PairOutcome(
                 engine.name,
@@ -99,7 +108,8 @@ def embed_task(data: bytes) -> EmbedOutcome:
     engine = _engine()
     start = time.perf_counter()
     try:
-        result = engine.embed_single(decode_image(data))
+        image, scale = decode_for_analysis(data)
+        result = engine.embed_single(image, scale)
     except FaceError as exc:
         return EmbedOutcome(
             engine.name,

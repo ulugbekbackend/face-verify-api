@@ -61,3 +61,16 @@ async def test_missing_file_is_a_validation_error(client: httpx.AsyncClient, api
     response = await client.post("/v1/detect", headers={"X-API-Key": api_key})
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_boxes_of_a_large_photo_are_in_original_pixels(
+    client: httpx.AsyncClient, api_key: str
+) -> None:
+    # The 3000 px wide JPEG is analysed at half size, the client still gets its own pixels.
+    data = encode(person_image(width=3000), ".jpg")
+    response = await client.post(
+        "/v1/detect", files={"image": ("a.jpg", data, "image/jpeg")}, headers={"X-API-Key": api_key}
+    )
+    assert response.status_code == 200
+    box = response.json()["faces"][0]["bbox"]
+    assert box == {"x": 100, "y": 100, "width": 240, "height": 240}
