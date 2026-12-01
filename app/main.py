@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 
 from app.api import health
+from app.api.docs import API_DESCRIPTION, TAGS
 from app.api.v1 import router as v1_router
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine, create_sessionmaker
@@ -42,7 +43,13 @@ def create_app(settings: Settings | None = None, runner: EngineRunner | None = N
             await active_runner.shutdown()
             await engine.dispose()
 
-    app = FastAPI(title="face-verify-api", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="face-verify-api",
+        version="0.1.0",
+        description=API_DESCRIPTION,
+        openapi_tags=TAGS,
+        lifespan=lifespan,
+    )
     register_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
