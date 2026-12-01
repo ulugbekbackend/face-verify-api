@@ -15,12 +15,50 @@ if TYPE_CHECKING:
     Image = npt.NDArray[Any]
 
 MAX_INPUT_WIDTH = 640
+MAX_PIXELS = 50_000_000  # a small file can still hold a huge picture, so the size is checked first
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_JPEG_SOF_MARKERS = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 
 
-def decode_image(data: bytes) -> Image:
-    """Decode JPEG/PNG bytes to a BGR image."""
+def read_image_size(data: bytes) -> tuple[int, int] | None:
+    """Return (width, height) from a JPEG or PNG header without decoding, or None."""
+    if data.startswith(_PNG_SIGNATURE):
+        if len(data) < 24:
+            return None
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    position = 2
+    while position + 4 <= len(data):
+        if data[position] != 0xFF:
+            position += 1
+            continue
+        marker = data[position + 1]
+        if marker == 0xFF:  # fill byte
+            position += 1
+        elif marker == 0x01 or 0xD0 <= marker <= 0xD8:  # markers without a length
+            position += 2
+        elif marker in _JPEG_SOF_MARKERS:
+            if position + 9 > len(data):
+                return None
+            height = int.from_bytes(data[position + 5 : position + 7], "big")
+            width = int.from_bytes(data[position + 7 : position + 9], "big")
+            return width, height
+        else:
+            position += 2 + int.from_bytes(data[position + 2 : position + 4], "big")
+    return None
+
+
+def decode_image(data: bytes, max_pixels: int = MAX_PIXELS) -> Image:
+    """Decode JPEG/PNG bytes to a BGR image. Pictures above ``max_pixels`` are refused."""
     if not data:
         raise InvalidImageError("Empty image data")
+    size = read_image_size(data)
+    if size is not None and size[0] * size[1] > max_pixels:
+        raise InvalidImageError(
+            f"Image is too large ({size[0]}x{size[1]}), the limit is {max_pixels // 1_000_000} MP"
+        )
     buffer = np.frombuffer(data, dtype=np.uint8)
     image = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
     if image is None or image.size == 0:

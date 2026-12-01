@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from face_core import EngineNotAvailableError, InvalidImageError, get_engine
-from face_core.image import decode_image, ensure_bgr, limit_width
+from face_core.image import decode_image, ensure_bgr, limit_width, read_image_size
 
 
 def test_decode_valid_png() -> None:
@@ -56,3 +56,41 @@ def test_buffalo_without_package_gives_clear_error() -> None:
         pytest.skip("insightface is installed")
     with pytest.raises(EngineNotAvailableError, match="insightface"):
         get_engine("buffalo_l")
+
+
+def _encode(extension: str, width: int = 30, height: int = 20) -> bytes:
+    ok, buffer = cv2.imencode(extension, np.zeros((height, width, 3), dtype=np.uint8))
+    assert ok
+    return buffer.tobytes()
+
+
+@pytest.mark.parametrize("extension", [".png", ".jpg"])
+def test_read_image_size_from_header(extension: str) -> None:
+    assert read_image_size(_encode(extension)) == (30, 20)
+
+
+@pytest.mark.parametrize("data", [b"", b"GIF89a....", b"\xff\xd8", b"\x89PNG\r\n\x1a\n"])
+def test_read_image_size_unknown(data: bytes) -> None:
+    assert read_image_size(data) is None
+
+
+def test_decode_refuses_huge_png_before_decoding() -> None:
+    data = bytearray(_encode(".png"))
+    data[16:24] = (30000).to_bytes(4, "big") + (30000).to_bytes(4, "big")  # IHDR width, height
+    with pytest.raises(InvalidImageError, match="too large"):
+        decode_image(bytes(data))
+
+
+def test_decode_refuses_huge_jpeg_before_decoding() -> None:
+    data = bytearray(_encode(".jpg"))
+    sof = data.index(b"\xff\xc0")
+    data[sof + 5 : sof + 9] = (30000).to_bytes(2, "big") + (30000).to_bytes(2, "big")
+    with pytest.raises(InvalidImageError, match="too large"):
+        decode_image(bytes(data))
+
+
+def test_decode_pixel_limit_is_adjustable() -> None:
+    data = _encode(".png")  # 600 pixels
+    assert decode_image(data, max_pixels=600).shape == (20, 30, 3)
+    with pytest.raises(InvalidImageError):
+        decode_image(data, max_pixels=599)
