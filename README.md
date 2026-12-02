@@ -143,6 +143,11 @@ keys (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), not a URL.
 | `MAX_IMAGE_MB` | Upload size limit |
 | `LARGEST_FACE_ONLY` | Use the largest face instead of rejecting multi-face photos |
 | `STORE_IMAGES`, `STORAGE_DIR` | Keep uploaded images on local disk (off by default) |
+| `RETENTION_DAYS` | Age after which `python -m app.cli purge-images` deletes verification photos |
+
+With `STORE_IMAGES` on, run `python -m app.cli purge-images` every day (cron, a scheduled
+job). It deletes the photos of checks older than `RETENTION_DAYS`; the check records stay.
+Reference photos of enrolled people are kept until the person is enrolled again or deleted.
 
 ## Performance
 

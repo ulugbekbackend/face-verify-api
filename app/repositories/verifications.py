@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import AppError
@@ -79,6 +79,19 @@ class VerificationRepository:
                 verification.client_id, verification.idempotency_key
             )
         return None
+
+    async def with_images_before(self, cutoff: datetime, limit: int) -> Sequence[Verification]:
+        """Verifications made before ``cutoff`` that still reference stored photos."""
+        result = await self._session.execute(
+            select(Verification)
+            .where(
+                Verification.created_at < cutoff,
+                or_(Verification.image1_key.is_not(None), Verification.image2_key.is_not(None)),
+            )
+            .order_by(Verification.created_at)
+            .limit(limit)
+        )
+        return result.scalars().all()
 
     async def get(self, client_id: uuid.UUID, verification_id: uuid.UUID) -> Verification | None:
         result = await self._session.execute(
