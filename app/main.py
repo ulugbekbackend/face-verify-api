@@ -15,6 +15,7 @@ from app.core.database import create_engine, create_sessionmaker
 from app.core.errors import register_error_handlers
 from app.core.log import configure_logging
 from app.core.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from app.core.rate_limit import RateLimiter
 from app.storage.local import LocalStorage
 from app.workers.runner import EngineRunner, ProcessPoolRunner
 
@@ -37,6 +38,9 @@ def create_app(settings: Settings | None = None, runner: EngineRunner | None = N
         app.state.sessionmaker = create_sessionmaker(engine)
         app.state.runner = active_runner
         app.state.storage = LocalStorage(settings.storage_dir) if settings.store_images else None
+        app.state.rate_limiter = (
+            RateLimiter(settings.rate_limit_per_minute) if settings.rate_limit_per_minute else None
+        )
         try:
             yield
         finally:

@@ -24,6 +24,12 @@ IdempotencyKey = Annotated[
 
 AUTH_ERRORS: Responses = {
     401: {"description": "`unauthorized`: the `X-API-Key` header is missing, wrong or disabled."},
+    429: {
+        "description": (
+            "`rate_limited`: this API key sent more than `RATE_LIMIT_PER_MINUTE` requests. "
+            "Wait for the `Retry-After` seconds."
+        )
+    },
 }
 
 IMAGE_ERRORS: Responses = {

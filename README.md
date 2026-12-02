@@ -115,7 +115,7 @@ Errors share one format and a stable `code`:
 
 Codes: `no_face`, `multiple_faces`, `low_quality`, `invalid_image`, `payload_too_large`,
 `validation_error`, `unauthorized`, `not_found`, `subject_not_found`, `model_mismatch`,
-`idempotency_conflict`, `server_busy`, `internal_error`.
+`idempotency_conflict`, `rate_limited`, `server_busy`, `internal_error`.
 
 ### Retries and idempotency
 
@@ -123,7 +123,7 @@ Send an `Idempotency-Key` with every verify request. Retrying with the same key 
 stored result (header `Idempotent-Replayed: true`) instead of running the check again. The
 same key with different images gives `409 idempotency_conflict`.
 
-Clients should retry on network errors and on `503` (wait for `Retry-After`). Busy requests
+Clients should retry on network errors and on `429` and `503` (wait for `Retry-After`). Busy requests
 are rejected before they are processed, so they are not written to the history.
 
 ## Configuration
@@ -141,6 +141,7 @@ keys (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), not a URL.
 | `WORKERS` | Worker processes, each holds its own copy of the models |
 | `MAX_QUEUE` | Waiting tasks allowed before answering `503` |
 | `MAX_IMAGE_MB` | Upload size limit |
+| `RATE_LIMIT_PER_MINUTE` | Requests per minute for one API client (`429` above it), `0` turns it off |
 | `LARGEST_FACE_ONLY` | Use the largest face instead of rejecting multi-face photos |
 | `STORE_IMAGES`, `STORAGE_DIR` | Keep uploaded images on local disk (off by default) |
 | `RETENTION_DAYS` | Age after which `python -m app.cli purge-images` deletes verification photos |
