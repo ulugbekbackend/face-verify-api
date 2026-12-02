@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from multiprocessing import get_context
 from typing import TYPE_CHECKING, Protocol
 
@@ -13,6 +15,8 @@ from app.workers import tasks
 if TYPE_CHECKING:
     from app.core.config import Settings
     from app.workers.results import DetectOutcome, EmbedOutcome, PairOutcome
+
+logger = logging.getLogger(__name__)
 
 
 class EngineRunner(Protocol):
@@ -44,9 +48,9 @@ class ProcessPoolRunner:
         """Tasks submitted but not yet running (everything beyond the busy workers)."""
         return max(0, self._in_flight - self._settings.workers)
 
-    async def start(self) -> None:
+    def _create_pool(self) -> ProcessPoolExecutor:
         settings = self._settings
-        self._pool = ProcessPoolExecutor(
+        return ProcessPoolExecutor(
             max_workers=settings.workers,
             mp_context=get_context("spawn"),
             initializer=tasks.init_worker,
@@ -56,8 +60,20 @@ class ProcessPoolRunner:
                 {"largest_face_only": settings.largest_face_only},
             ),
         )
+
+    async def start(self) -> None:
+        self._pool = self._create_pool()
         # Fail fast if the models cannot be loaded, and warm up the workers.
-        await asyncio.gather(*(self.ping() for _ in range(settings.workers)))
+        await asyncio.gather(*(self.ping() for _ in range(self._settings.workers)))
+
+    def _replace_broken_pool(self, broken: ProcessPoolExecutor) -> None:
+        """A worker died (out of memory, a crash in native code): the whole executor is
+        unusable from then on, so start a fresh one. Only the first caller replaces it."""
+        if self._pool is not broken:
+            return
+        logger.error("A worker process died; restarting the worker pool")
+        self._pool = self._create_pool()
+        broken.shutdown(wait=False, cancel_futures=True)
 
     async def shutdown(self) -> None:
         if self._pool is not None:
@@ -65,7 +81,8 @@ class ProcessPoolRunner:
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
 
     async def _run[T](self, function: object, *args: object, admit: bool = True) -> T:
-        if self._pool is None:
+        pool = self._pool
+        if pool is None:
             raise RuntimeError("Worker pool is not started")
         if admit and self.waiting >= self._settings.max_queue:
             raise AppError(
@@ -76,7 +93,14 @@ class ProcessPoolRunner:
         self._in_flight += 1
         try:
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(self._pool, function, *args)  # type: ignore[arg-type]
+            return await loop.run_in_executor(pool, function, *args)  # type: ignore[arg-type]
+        except BrokenProcessPool as exc:
+            self._replace_broken_pool(pool)
+            raise AppError(
+                "internal_error",
+                "A worker process stopped while handling the request, retry it",
+                status_code=500,
+            ) from exc
         finally:
             self._in_flight -= 1
 
