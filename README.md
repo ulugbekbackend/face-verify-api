@@ -140,6 +140,7 @@ keys (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), not a URL.
 | `REVIEW_MARGIN` | Width of the `review` zone below the threshold |
 | `WORKERS` | Worker processes, each holds its own copy of the models |
 | `MAX_QUEUE` | Waiting tasks allowed before answering `503` |
+| `MAX_QUEUE_MB` | Image megabytes held by queued and running tasks before answering `503`. Keep it well below the memory limit |
 | `MAX_IMAGE_MB` | Upload size limit |
 | `RATE_LIMIT_PER_MINUTE` | Requests per minute for one API client (`429` above it), `0` turns it off |
 | `LARGEST_FACE_ONLY` | Use the largest face instead of rejecting multi-face photos |

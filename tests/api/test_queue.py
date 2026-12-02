@@ -102,3 +102,29 @@ async def test_pool_is_restarted_after_a_worker_dies(test_settings: Settings) ->
         assert (await runner.ping())[0] == "sface"
     finally:
         await runner.shutdown()
+
+
+@pytest.mark.skipif(not Path("models").is_dir(), reason="models are not downloaded")
+async def test_queue_is_limited_by_the_image_bytes_it_holds(test_settings: Settings) -> None:
+    settings = test_settings.model_copy(
+        update={"workers": 1, "max_queue": 100, "max_queue_mb": 1, "models_dir": "models"}
+    )
+    runner = ProcessPoolRunner(settings)
+    await runner.start()
+    try:
+        data = encode(person_image())
+        assert 200_000 < len(data) < 512 * 1024
+        per_mb = (1024 * 1024) // len(data)
+        results = await asyncio.gather(
+            *(runner.detect(data) for _ in range(per_mb + 4)), return_exceptions=True
+        )
+        rejected = [r for r in results if isinstance(r, AppError)]
+        served = [r for r in results if not isinstance(r, BaseException)]
+        assert len(served) == per_mb
+        assert len(rejected) == 4
+        assert all(r.details == {"queue_limit_mb": 1} for r in rejected)
+        # A task bigger than the limit still runs when nothing else is in flight.
+        oversized = data + b"\0" * (1024 * 1024)
+        assert (await runner.detect(oversized)).model_name == "sface"
+    finally:
+        await runner.shutdown()

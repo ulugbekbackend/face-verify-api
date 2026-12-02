@@ -42,6 +42,7 @@ class ProcessPoolRunner:
         self._settings = settings
         self._pool: ProcessPoolExecutor | None = None
         self._in_flight = 0
+        self._in_flight_bytes = 0
 
     @property
     def waiting(self) -> int:
@@ -84,13 +85,11 @@ class ProcessPoolRunner:
         pool = self._pool
         if pool is None:
             raise RuntimeError("Worker pool is not started")
-        if admit and self.waiting >= self._settings.max_queue:
-            raise AppError(
-                "server_busy",
-                "The server is busy, retry shortly",
-                {"queue_limit": self._settings.max_queue},
-            )
+        size = sum(len(arg) for arg in args if isinstance(arg, bytes))
+        if admit:
+            self._admit(size)
         self._in_flight += 1
+        self._in_flight_bytes += size
         try:
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(pool, function, *args)  # type: ignore[arg-type]
@@ -103,6 +102,25 @@ class ProcessPoolRunner:
             ) from exc
         finally:
             self._in_flight -= 1
+            self._in_flight_bytes -= size
+
+    def _admit(self, size: int) -> None:
+        """Refuse work beyond the queue: too many tasks, or too many image bytes in memory
+        (each waiting task keeps its images until a worker takes it)."""
+        settings = self._settings
+        if self.waiting >= settings.max_queue:
+            raise AppError(
+                "server_busy",
+                "The server is busy, retry shortly",
+                {"queue_limit": settings.max_queue},
+            )
+        limit = settings.max_queue_mb * 1024 * 1024
+        if self._in_flight and self._in_flight_bytes + size > limit:
+            raise AppError(
+                "server_busy",
+                "The server is busy, retry shortly",
+                {"queue_limit_mb": settings.max_queue_mb},
+            )
 
     async def ping(self) -> tuple[str, str]:
         return await self._run(tasks.ping_task, admit=False)

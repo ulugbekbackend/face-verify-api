@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     workers: int = Field(default_factory=lambda: os.cpu_count() or 1, ge=1)
     max_queue: int = Field(default=200, ge=1)
+    max_queue_mb: int = Field(default=256, ge=1)  # image bytes held by queued + running tasks
     max_image_mb: int = Field(default=5, ge=1)
     rate_limit_per_minute: int = Field(default=600, ge=0)  # per API client, 0 turns it off
 
