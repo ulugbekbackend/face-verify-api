@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter
 from sqlalchemy import text
 
 from app.api.deps import RunnerDep, SessionDep
 from app.core.errors import error_response
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -35,8 +38,8 @@ async def ready(session: SessionDep, runner: RunnerDep) -> object:
     try:
         await session.execute(text("SELECT 1"))
         model_name, model_version = await asyncio.wait_for(runner.ping(), timeout=10)
-    except Exception as exc:
-        return error_response(
-            503, "server_busy", "Service is not ready", {"reason": type(exc).__name__}
-        )
+    except Exception:
+        # The cause goes to the log only: this endpoint is public.
+        logger.exception("Readiness check failed")
+        return error_response(503, "server_busy", "Service is not ready")
     return {"status": "ok", "model_name": model_name, "model_version": model_version}

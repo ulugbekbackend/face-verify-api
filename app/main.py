@@ -52,6 +52,7 @@ def create_app(settings: Settings | None = None, runner: EngineRunner | None = N
         version="0.1.0",
         description=API_DESCRIPTION,
         openapi_tags=TAGS,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
         lifespan=lifespan,
     )
     register_error_handlers(app)

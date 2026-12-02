@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=30, ge=1)
 
     log_level: str = "INFO"
+    docs_enabled: bool = True  # serve /docs, /redoc and /openapi.json
 
     @property
     def database_url(self) -> URL:
