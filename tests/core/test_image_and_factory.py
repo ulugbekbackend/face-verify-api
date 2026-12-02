@@ -95,6 +95,26 @@ def test_decode_refuses_huge_jpeg_before_decoding() -> None:
         decode_image(bytes(data))
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xff\xd8\xff\xe0\x00\x04ab\xff\xd9",  # a JPEG without a frame header (SOF)
+        b"BM" + b"\x00" * 60,  # BMP: OpenCV can decode it, but its size is never checked
+    ],
+)
+def test_decode_refuses_images_of_unknown_size_without_decoding(
+    data: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_decode(*args: object) -> None:
+        raise AssertionError("must not be decoded")
+
+    monkeypatch.setattr(cv2, "imdecode", no_decode)
+    with pytest.raises(InvalidImageError, match="Cannot read the image size"):
+        decode_image(data)
+    with pytest.raises(InvalidImageError, match="Cannot read the image size"):
+        decode_for_analysis(data)
+
+
 def test_decode_pixel_limit_is_adjustable() -> None:
     data = _encode(".png")  # 600 pixels
     assert decode_image(data, max_pixels=600).shape == (20, 30, 3)
