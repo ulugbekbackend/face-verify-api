@@ -66,22 +66,30 @@ class SubjectService:
         subject, created = await self._subjects.get_or_create(client_id, external_id)
         old_keys = [] if created else await self._subjects.delete_templates(subject.id)
         templates = []
-        for data, outcome in zip(images, outcomes, strict=True):
-            if outcome.embedding is None:
-                raise AppError("internal_error", "Embedding is missing")
-            key = await self._storage.save(data) if self._store_images and self._storage else None
-            templates.append(
-                FaceTemplate(
-                    subject_id=subject.id,
-                    embedding=outcome.embedding,
-                    model_name=outcome.model_name,
-                    model_version=outcome.model_version,
-                    quality_score=outcome.quality_score,
-                    image_key=key,
+        new_keys: list[str] = []
+        try:
+            for data, outcome in zip(images, outcomes, strict=True):
+                if outcome.embedding is None:
+                    raise AppError("internal_error", "Embedding is missing")
+                key = None
+                if self._store_images and self._storage:
+                    key = await self._storage.save(data)
+                    new_keys.append(key)
+                templates.append(
+                    FaceTemplate(
+                        subject_id=subject.id,
+                        embedding=outcome.embedding,
+                        model_name=outcome.model_name,
+                        model_version=outcome.model_version,
+                        quality_score=outcome.quality_score,
+                        image_key=key,
+                    )
                 )
-            )
-        await self._subjects.add_templates(templates)
-        await self._session.commit()
+            await self._subjects.add_templates(templates)
+            await self._session.commit()
+        except BaseException:
+            await self._delete_files(new_keys)  # nothing was saved, so drop the new files
+            raise
         await self._delete_files(old_keys)
         return EnrollResponse(
             subject_id=subject.id,
@@ -165,16 +173,23 @@ class SubjectService:
             else outcome.default_threshold
         )
         decision = decide(score, threshold, self._settings.review_margin)
-        if self._store_images and self._storage:
-            verification.image1_key = await self._storage.save(data)
         verification.status = "success"
         verification.score = score
         verification.threshold = threshold
         verification.decision = decision
         verification.is_match = decision == "match"
         verification.duration_ms = int((time.perf_counter() - started) * 1000)
-        winner = await self._verifications.save(verification)
-        if winner is not None:
+        stored: list[str] = []
+        try:
+            if self._store_images and self._storage:
+                verification.image1_key = await self._storage.save(data)
+                stored.append(verification.image1_key)
+            winner = await self._verifications.save(verification)
+        except BaseException:
+            await self._delete_files(stored)  # the row was not stored, so neither is the file
+            raise
+        if winner is not None:  # a concurrent request with the same key finished first
+            await self._delete_files(stored)
             return self._replay(winner, image_hash), True
         return self._response(verification, templates_compared=len(compatible)), False
 
