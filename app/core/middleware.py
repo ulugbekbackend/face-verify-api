@@ -9,7 +9,9 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
 
+from app.core.errors import error_response
 from app.core.log import REQUEST_ID_HEADER, request_id_var, request_state_var
 
 if TYPE_CHECKING:
@@ -64,3 +66,51 @@ class RequestContextMiddleware:
                     }
                 },
             )
+
+
+class BodyTooLargeError(HTTPException):
+    """Raised while the body is read; the app's error handler turns it into a 413."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail="Request body is too large")
+
+
+class BodySizeLimitMiddleware:
+    """Refuse request bodies above ``max_bytes`` before they are parsed or spooled to disk.
+
+    FastAPI reads a multipart body before the route's dependencies (the API key check) run,
+    so without this limit anyone could upload an unlimited amount of data.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = dict(scope["headers"]).get(b"content-length")
+        if declared is not None and declared.isdigit() and int(declared) > self.max_bytes:
+            response = error_response(
+                413,
+                "payload_too_large",
+                "Request body is too large",
+                {"limit_bytes": self.max_bytes},
+            )
+            await response(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise BodyTooLargeError
+            return message
+
+        await self.app(scope, limited_receive, send)

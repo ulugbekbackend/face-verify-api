@@ -10,6 +10,9 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+MAX_ENROLL_IMAGES = 5
+MULTIPART_OVERHEAD_BYTES = 1024 * 1024  # form boundaries, part headers and small fields
+
 
 class Settings(BaseSettings):
     """All configuration. Required values have no default and must be set in ``.env``."""
@@ -56,6 +59,11 @@ class Settings(BaseSettings):
     @property
     def max_image_bytes(self) -> int:
         return self.max_image_mb * 1024 * 1024
+
+    @property
+    def max_request_bytes(self) -> int:
+        """The largest request accepted: a full enroll plus multipart overhead."""
+        return self.max_image_bytes * MAX_ENROLL_IMAGES + MULTIPART_OVERHEAD_BYTES
 
 
 @lru_cache

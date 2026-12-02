@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import numpy as np
 
+from app.core.config import MAX_ENROLL_IMAGES
 from app.core.errors import AppError
 from app.models import FaceTemplate, Verification
 from app.repositories.subjects import SubjectRepository
@@ -24,8 +25,6 @@ if TYPE_CHECKING:
     from app.core.config import Settings
     from app.storage.base import Storage
     from app.workers.runner import EngineRunner
-
-MAX_ENROLL_IMAGES = 5
 
 
 class SubjectService:
