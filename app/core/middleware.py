@@ -22,6 +22,21 @@ logger = logging.getLogger("app.access")
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
+def _route_template(scope: Scope) -> str | None:
+    """The matched route as a template ("/v1/subjects/{external_id}/verify") instead of the
+    real path: an ``external_id`` is often personal data, such as an employee number.
+
+    The route in the scope is the one of the innermost router, so its template is only the
+    tail of the path; the router prefixes in front of it have no parameters here.
+    """
+    template = getattr(scope.get("route"), "path", None)
+    if not isinstance(template, str):
+        return None
+    tail = template.count("/")
+    head = scope["path"].split("/")[: -tail or None]
+    return "/".join(head) + template
+
+
 class RequestContextMiddleware:
     """Accept or create ``X-Request-ID``, echo it back and log one line per request."""
 
@@ -53,13 +68,14 @@ class RequestContextMiddleware:
         finally:
             path = scope["path"]
             level = logging.DEBUG if path.startswith("/health/") else logging.INFO
+            route = _route_template(scope)
             logger.log(
                 level,
                 "request",
                 extra={
                     "fields": {
                         "method": scope["method"],
-                        "path": path,
+                        "path": route or path,
                         "status": status,
                         "duration_ms": int((time.perf_counter() - started) * 1000),
                         "client_id": state["client_id"],

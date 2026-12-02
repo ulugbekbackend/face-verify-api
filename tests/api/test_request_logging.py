@@ -68,6 +68,48 @@ async def test_access_log_has_request_details_and_client_id(
     assert fields["duration_ms"] >= 0
 
 
+async def test_access_log_has_the_route_template_not_the_subject_id(
+    client: httpx.AsyncClient, api_key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        await client.delete("/v1/subjects/employee-4711", headers={"X-API-Key": api_key})
+    record = next(r for r in caplog.records if r.name == "app.access")
+    assert record.fields["path"] == "/v1/subjects/{external_id}"  # type: ignore[attr-defined]
+    app_records = [r for r in caplog.records if r.name.startswith("app")]
+    assert all("employee-4711" not in JsonFormatter().format(r) for r in app_records)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "template"),
+    [
+        ("POST", "/v1/subjects/emp-1/enroll", "/v1/subjects/{external_id}/enroll"),
+        ("GET", "/v1/verifications/0d4f", "/v1/verifications/{verification_id}"),
+        ("GET", "/v1/verifications", "/v1/verifications"),
+        ("GET", "/health/live", "/health/live"),
+    ],
+)
+async def test_access_log_templates_of_nested_routes(
+    client: httpx.AsyncClient,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+    path: str,
+    template: str,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="app.access"):
+        await client.request(method, path)
+    record = next(r for r in caplog.records if r.name == "app.access")
+    assert record.fields["path"] == template  # type: ignore[attr-defined]
+
+
+async def test_access_log_keeps_the_path_of_unknown_routes(
+    client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="app.access"):
+        await client.get("/no/such/page")
+    record = next(r for r in caplog.records if r.name == "app.access")
+    assert record.fields["path"] == "/no/such/page"  # type: ignore[attr-defined]
+
+
 async def test_access_log_never_contains_the_api_key(
     client: httpx.AsyncClient, api_key: str, caplog: pytest.LogCaptureFixture
 ) -> None:
