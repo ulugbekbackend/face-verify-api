@@ -46,6 +46,14 @@ docker compose exec api python -m app.cli create-client --name attendance
 
 Interactive API docs are served at `http://localhost:$API_PORT/docs`.
 
+### Running in production
+
+The API speaks plain HTTP and the API keys travel in headers, so never expose it directly.
+docker compose publishes it on localhost only. Put a reverse proxy with TLS in front of it
+(nginx, Caddy, Traefik) that forwards `https://api.example.uz` to `localhost:$API_PORT`,
+and keep its request body limit at least `5 x MAX_IMAGE_MB + 1` MB. Set `API_BIND` only if
+the proxy runs on another machine, and then limit access with a firewall.
+
 ## Local development
 
 ```sh

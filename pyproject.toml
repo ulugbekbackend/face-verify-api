@@ -16,7 +16,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["venv/", "migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["cv2.*", "insightface.*", "sklearn.*", "asyncpg.*"]
+module = ["cv2.*", "insightface.*", "sklearn.*", "asyncpg.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
