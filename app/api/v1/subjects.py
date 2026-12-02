@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, UploadFile
 
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, StorageDep
-from app.api.docs import AUTH_ERRORS, FACE_ERRORS, IMAGE_ERRORS, IdempotencyKey
+from app.api.docs import AUTH_ERRORS, FACE_ERRORS, IMAGE_ERRORS, ExternalId, IdempotencyKey
 from app.api.uploads import read_image
 from app.core.config import MAX_ENROLL_IMAGES
 from app.core.errors import AppError
@@ -27,7 +27,7 @@ ClientDep = Annotated[ApiClient, Depends(get_current_client)]
     responses={**AUTH_ERRORS, **IMAGE_ERRORS, **FACE_ERRORS},
 )
 async def enroll(
-    external_id: str,
+    external_id: ExternalId,
     images: list[UploadFile],
     client: ClientDep,
     session: SessionDep,
@@ -69,7 +69,7 @@ async def enroll(
     },
 )
 async def verify_subject(
-    external_id: str,
+    external_id: ExternalId,
     image: UploadFile,
     client: ClientDep,
     session: SessionDep,
@@ -104,7 +104,7 @@ async def verify_subject(
     },
 )
 async def delete_subject(
-    external_id: str,
+    external_id: ExternalId,
     client: ClientDep,
     session: SessionDep,
     runner: RunnerDep,

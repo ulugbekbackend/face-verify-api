@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import Header
+from fastapi import Header, Path
 
 Responses = dict[int | str, dict[str, Any]]
 
@@ -19,6 +19,17 @@ IdempotencyKey = Annotated[
             "`Idempotent-Replayed: true`. The same key with different images gives "
             "`409 idempotency_conflict`. Use it so that retries are safe."
         ),
+    ),
+]
+
+EXTERNAL_ID_MAX_LENGTH = 255  # the size of subjects.external_id
+
+ExternalId = Annotated[
+    str,
+    Path(
+        min_length=1,
+        max_length=EXTERNAL_ID_MAX_LENGTH,
+        description="Your own id for the person, for example an employee number (1-255 chars).",
     ),
 ]
 

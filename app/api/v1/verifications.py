@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import SessionDep
-from app.api.docs import AUTH_ERRORS
+from app.api.docs import AUTH_ERRORS, EXTERNAL_ID_MAX_LENGTH
 from app.core.errors import AppError
 from app.core.security import get_current_client
 from app.models import ApiClient
@@ -51,7 +51,11 @@ async def list_verifications(
     client: ClientDep,
     session: SessionDep,
     subject: Annotated[
-        str | None, Query(description="Only checks of this person (their `external_id`).")
+        str | None,
+        Query(
+            max_length=EXTERNAL_ID_MAX_LENGTH,
+            description="Only checks of this person (their `external_id`).",
+        ),
     ] = None,
     status: Annotated[
         str | None,

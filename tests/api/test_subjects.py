@@ -239,3 +239,24 @@ async def test_stored_images_are_removed_with_the_subject(
 async def test_subject_endpoints_require_a_key(client: httpx.AsyncClient, path: str) -> None:
     response = await client.post(path, files=_files(_a(), field="image"))
     assert response.status_code == 401
+
+
+async def test_too_long_external_id_is_a_validation_error(
+    client: httpx.AsyncClient, api_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    longest = await _enroll(client, api_key, "x" * 255, _a())
+    assert longest.status_code == 200
+
+    async def no_embedding(self: InlineRunner, data: bytes) -> None:
+        raise AssertionError("the photo must not be processed")
+
+    monkeypatch.setattr(InlineRunner, "embed", no_embedding)
+    long_id = "x" * 256
+    enroll = await _enroll(client, api_key, long_id, _a())
+    assert enroll.status_code == 422
+    assert enroll.json()["error"]["code"] == "validation_error"
+    assert (await _verify(client, api_key, long_id, _a())).status_code == 422
+    history = await client.get(
+        "/v1/verifications", params={"subject": long_id}, headers={"X-API-Key": api_key}
+    )
+    assert history.status_code == 422
