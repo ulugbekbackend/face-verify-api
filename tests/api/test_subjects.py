@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -260,3 +261,18 @@ async def test_too_long_external_id_is_a_validation_error(
         "/v1/verifications", params={"subject": long_id}, headers={"X-API-Key": api_key}
     )
     assert history.status_code == 422
+
+
+async def test_concurrent_enrolls_replace_instead_of_adding(
+    client: httpx.AsyncClient, api_key: str
+) -> None:
+    assert (await _enroll(client, api_key, "emp-race", _a(1))).status_code == 200
+    for _ in range(5):
+        two, three = await asyncio.gather(
+            _enroll(client, api_key, "emp-race", _a(2), _a(3)),
+            _enroll(client, api_key, "emp-race", _a(4), _a(5), _a(6)),
+        )
+        assert two.status_code == three.status_code == 200
+        probe = await _verify(client, api_key, "emp-race", _a(7))
+        # One enroll wins completely: never a mix of both (5 templates).
+        assert probe.json()["templates_compared"] in (2, 3)
