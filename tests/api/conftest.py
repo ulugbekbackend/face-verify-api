@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from app.workers.results import DetectOutcome, EmbedOutcome, PairOutcome
 
-ADMIN_KEY = "test-admin-key"
+ADMIN_KEY = "test-admin-key-0123456789abcdef0123"  # 32+ chars, as Settings requires
 
 
 class InlineRunner:

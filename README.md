@@ -142,7 +142,7 @@ keys (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), not a URL.
 | Key | Meaning |
 | --- | --- |
 | `API_PORT` | Port the API listens on |
-| `ADMIN_API_KEY` | Admin key for `/v1/admin/*`. Empty disables the admin API |
+| `ADMIN_API_KEY` | Admin key for `/v1/admin/*`, at least 32 characters (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Empty disables the admin API |
 | `FACE_ENGINE` | `sface` (default) or `buffalo_l` |
 | `THRESHOLD` | Match threshold. Empty uses the engine default (0.363 / 0.40) |
 | `REVIEW_MARGIN` | Width of the `review` zone below the threshold |

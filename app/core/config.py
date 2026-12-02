@@ -6,11 +6,12 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 MAX_ENROLL_IMAGES = 5
+MIN_ADMIN_KEY_LENGTH = 32
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024  # form boundaries, part headers and small fields
 
 
@@ -47,6 +48,16 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
     docs_enabled: bool = True  # serve /docs, /redoc and /openapi.json
+
+    @field_validator("admin_api_key")
+    @classmethod
+    def _admin_key_is_strong(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_ADMIN_KEY_LENGTH:
+            raise ValueError(
+                f"ADMIN_API_KEY must be at least {MIN_ADMIN_KEY_LENGTH} characters, for example "
+                'the output of: python -c "import secrets; print(secrets.token_urlsafe(32))"'
+            )
+        return value
 
     @property
     def database_url(self) -> URL:
