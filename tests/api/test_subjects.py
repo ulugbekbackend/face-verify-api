@@ -228,9 +228,11 @@ async def test_stored_images_are_removed_with_the_subject(
             await _verify(http, key, "emp-11", _a(3))
             assert _count_files(tmp_path) == 3
             await http.delete("/v1/subjects/emp-11", headers={"X-API-Key": key})
-            assert (
-                _count_files(tmp_path) == 1
-            )  # only the verification photo is kept as audit evidence
+            assert _count_files(tmp_path) == 0  # verification photos are biometric data too
+            history = await http.get(
+                "/v1/verifications", params={"subject": "emp-11"}, headers={"X-API-Key": key}
+            )
+            assert len(history.json()["items"]) == 1  # the record itself stays
 
 
 @pytest.mark.parametrize("path", ["/v1/subjects/x/enroll", "/v1/subjects/x/verify"])

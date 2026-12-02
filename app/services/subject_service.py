@@ -179,11 +179,13 @@ class SubjectService:
         return self._response(verification, templates_compared=len(compatible)), False
 
     async def delete(self, client_id: uuid.UUID, external_id: str) -> None:
-        """Remove the subject's reference faces and mark the subject deleted."""
+        """Remove the subject's reference faces and every stored photo of them (references
+        and verification photos), and mark the subject deleted. Check records stay."""
         subject = await self._subjects.get_active(client_id, external_id)
         if subject is None:
             raise AppError("subject_not_found", "Subject not found")
         keys = await self._subjects.delete_templates(subject.id)
+        keys += await self._verifications.forget_subject_images(subject.id)
         await self._subjects.soft_delete(subject)
         await self._session.commit()
         await self._delete_files(keys)

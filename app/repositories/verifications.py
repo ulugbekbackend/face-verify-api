@@ -93,6 +93,22 @@ class VerificationRepository:
         )
         return result.scalars().all()
 
+    async def forget_subject_images(self, subject_id: uuid.UUID) -> list[str]:
+        """Drop the photo keys of a subject's verifications. Returns the keys to delete."""
+        result = await self._session.execute(
+            select(Verification).where(
+                Verification.subject_id == subject_id,
+                or_(Verification.image1_key.is_not(None), Verification.image2_key.is_not(None)),
+            )
+        )
+        keys: list[str] = []
+        for verification in result.scalars():
+            keys.extend(k for k in (verification.image1_key, verification.image2_key) if k)
+            verification.image1_key = None
+            verification.image2_key = None
+        await self._session.flush()
+        return keys
+
     async def get(self, client_id: uuid.UUID, verification_id: uuid.UUID) -> Verification | None:
         result = await self._session.execute(
             select(Verification).where(

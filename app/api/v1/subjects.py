@@ -111,11 +111,12 @@ async def delete_subject(
     settings: SettingsDep,
     storage: StorageDep,
 ) -> Response:
-    """Remove the person's face vectors and any stored photos. It cannot be undone.
+    """Remove the person's face vectors and every stored photo of them (reference photos and
+    photos of past checks). It cannot be undone.
 
     Use it when someone asks to delete their biometric data. The person is marked as
     deleted, so the same `external_id` can be enrolled again later. The history of past
-    checks stays. Returns no body (`204`).
+    checks (scores and decisions, without photos) stays. Returns no body (`204`).
     """
     await SubjectService(session, runner, settings, storage).delete(client.id, external_id)
     return Response(status_code=204)
