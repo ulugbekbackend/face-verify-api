@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Response, UploadFile
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, StorageDep
 from app.api.docs import AUTH_ERRORS, FACE_ERRORS, IMAGE_ERRORS, IdempotencyKey
 from app.api.uploads import read_image
+from app.core.config import MAX_ENROLL_IMAGES
+from app.core.errors import AppError
 from app.core.security import get_current_client
 from app.models import ApiClient
 from app.schemas.subject import EnrollResponse, SubjectVerifyResponse
@@ -41,6 +43,9 @@ async def enroll(
     not the photos (unless `STORE_IMAGES` is on). More photos from different angles make
     later checks more reliable.
     """
+    # Check the count before reading, so a request with many files cannot fill the memory.
+    if len(images) > MAX_ENROLL_IMAGES:
+        raise AppError("validation_error", f"Send between 1 and {MAX_ENROLL_IMAGES} images")
     data = [await read_image(image, settings.max_image_bytes) for image in images]
     service = SubjectService(session, runner, settings, storage)
     return await service.enroll(client.id, external_id, data)

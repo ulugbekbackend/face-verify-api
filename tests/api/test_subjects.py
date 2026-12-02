@@ -8,13 +8,15 @@ import numpy as np
 import pytest
 from sqlalchemy import update
 
+from app.api.uploads import read_image
+from app.api.v1 import subjects as subjects_router
 from app.main import create_app
 from app.models import FaceTemplate
 from tests.api.conftest import InlineRunner, create_client_key
 from tests.helpers import PERSON_A, PERSON_B, encode, person_image
 
 if TYPE_CHECKING:
-    from fastapi import FastAPI
+    from fastapi import FastAPI, UploadFile
 
     from app.core.config import Settings
 
@@ -105,6 +107,24 @@ async def test_enroll_needs_between_one_and_five_images(
     six = await _enroll(client, api_key, "emp-4", *[_a(i) for i in range(6)])
     assert six.status_code == 422
     assert six.json()["error"]["code"] == "validation_error"
+
+
+async def test_too_many_enroll_images_are_refused_before_reading(
+    client: httpx.AsyncClient, api_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = 0
+    original = read_image
+
+    async def counting_read(upload: UploadFile, max_bytes: int) -> bytes:
+        nonlocal reads
+        reads += 1
+        return await original(upload, max_bytes)
+
+    monkeypatch.setattr(subjects_router, "read_image", counting_read)
+    response = await _enroll(client, api_key, "emp-4b", *[_a(i) for i in range(6)])
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert reads == 0
 
 
 async def test_enroll_is_all_or_nothing(client: httpx.AsyncClient, api_key: str) -> None:
