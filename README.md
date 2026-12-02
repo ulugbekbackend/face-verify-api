@@ -71,7 +71,7 @@ Checks:
 ```sh
 ruff check . && ruff format --check .
 mypy face_core app scripts tests
-pytest                            # needs the PostgreSQL from .env
+pytest                            # needs the PostgreSQL from .env (CI: --require-db)
 ```
 
 ## API examples

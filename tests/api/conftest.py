@@ -16,6 +16,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import Settings
 from app.main import create_app
 from app.workers import tasks
+from tests.conftest import database_unavailable
 from tests.helpers import ColourEngine
 
 if TYPE_CHECKING:
@@ -88,12 +89,15 @@ async def _ensure_database(settings: Settings) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def migrated_database(test_settings: Settings) -> None:
+def migrated_database(test_settings: Settings, request: pytest.FixtureRequest) -> None:
     """Create the test database (if needed) and migrate it, which also tests the migration."""
     try:
         asyncio.run(_ensure_database(test_settings))
     except (OSError, asyncpg.PostgresError) as exc:
-        pytest.skip(f"PostgreSQL is not reachable (docker compose up db): {exc}")
+        database_unavailable(
+            f"PostgreSQL is not reachable (docker compose up db): {exc}",
+            required=request.config.getoption("--require-db"),
+        )
     config = Config("alembic.ini")
     config.attributes["database_url"] = test_settings.database_url
     command.upgrade(config, "head")
