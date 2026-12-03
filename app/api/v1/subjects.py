@@ -5,8 +5,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, UploadFile
 
 from app.api.deps import RunnerDep, SessionDep, SettingsDep, StorageDep
-from app.api.docs import AUTH_ERRORS, FACE_ERRORS, IMAGE_ERRORS, IdempotencyKey
+from app.api.docs import AUTH_ERRORS, FACE_ERRORS, IMAGE_ERRORS, ExternalId, IdempotencyKey
 from app.api.uploads import read_image
+from app.core.config import MAX_ENROLL_IMAGES
+from app.core.errors import AppError
 from app.core.security import get_current_client
 from app.models import ApiClient
 from app.schemas.subject import EnrollResponse, SubjectVerifyResponse
@@ -25,7 +27,7 @@ ClientDep = Annotated[ApiClient, Depends(get_current_client)]
     responses={**AUTH_ERRORS, **IMAGE_ERRORS, **FACE_ERRORS},
 )
 async def enroll(
-    external_id: str,
+    external_id: ExternalId,
     images: list[UploadFile],
     client: ClientDep,
     session: SessionDep,
@@ -41,6 +43,9 @@ async def enroll(
     not the photos (unless `STORE_IMAGES` is on). More photos from different angles make
     later checks more reliable.
     """
+    # Check the count before reading, so a request with many files cannot fill the memory.
+    if len(images) > MAX_ENROLL_IMAGES:
+        raise AppError("validation_error", f"Send between 1 and {MAX_ENROLL_IMAGES} images")
     data = [await read_image(image, settings.max_image_bytes) for image in images]
     service = SubjectService(session, runner, settings, storage)
     return await service.enroll(client.id, external_id, data)
@@ -64,7 +69,7 @@ async def enroll(
     },
 )
 async def verify_subject(
-    external_id: str,
+    external_id: ExternalId,
     image: UploadFile,
     client: ClientDep,
     session: SessionDep,
@@ -99,18 +104,19 @@ async def verify_subject(
     },
 )
 async def delete_subject(
-    external_id: str,
+    external_id: ExternalId,
     client: ClientDep,
     session: SessionDep,
     runner: RunnerDep,
     settings: SettingsDep,
     storage: StorageDep,
 ) -> Response:
-    """Remove the person's face vectors and any stored photos. It cannot be undone.
+    """Remove the person's face vectors and every stored photo of them (reference photos and
+    photos of past checks). It cannot be undone.
 
     Use it when someone asks to delete their biometric data. The person is marked as
     deleted, so the same `external_id` can be enrolled again later. The history of past
-    checks stays. Returns no body (`204`).
+    checks (scores and decisions, without photos) stays. Returns no body (`204`).
     """
     await SubjectService(session, runner, settings, storage).delete(client.id, external_id)
     return Response(status_code=204)

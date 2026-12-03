@@ -19,19 +19,27 @@ class SubjectRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get_active(self, client_id: uuid.UUID, external_id: str) -> Subject | None:
-        result = await self._session.execute(
-            select(Subject).where(
-                Subject.client_id == client_id,
-                Subject.external_id == external_id,
-                Subject.deleted_at.is_(None),
-            )
+    async def get_active(
+        self, client_id: uuid.UUID, external_id: str, *, lock: bool = False
+    ) -> Subject | None:
+        """The subject that is not deleted. ``lock`` holds its row until the transaction ends."""
+        query = select(Subject).where(
+            Subject.client_id == client_id,
+            Subject.external_id == external_id,
+            Subject.deleted_at.is_(None),
         )
+        if lock:
+            query = query.with_for_update()
+        result = await self._session.execute(query)
         return result.scalar_one_or_none()
 
     async def get_or_create(self, client_id: uuid.UUID, external_id: str) -> tuple[Subject, bool]:
-        """Return the active subject, creating it if needed. Safe against concurrent enrolls."""
-        existing = await self.get_active(client_id, external_id)
+        """Return the active subject, creating it if needed, locked for this transaction.
+
+        The lock makes concurrent enrolls of one subject run one after another, so the later
+        one replaces the earlier one's templates instead of adding to them.
+        """
+        existing = await self.get_active(client_id, external_id, lock=True)
         if existing is not None:
             return existing, False
         try:
@@ -41,7 +49,7 @@ class SubjectRepository:
                 await self._session.flush()
             return subject, True
         except IntegrityError:
-            winner = await self.get_active(client_id, external_id)
+            winner = await self.get_active(client_id, external_id, lock=True)
             if winner is None:
                 raise
             return winner, False

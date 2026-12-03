@@ -48,4 +48,4 @@ jobs:
       - name: Mypy
         run: mypy face_core app scripts tests
       - name: Pytest
-        run: pytest
+        run: pytest --require-db

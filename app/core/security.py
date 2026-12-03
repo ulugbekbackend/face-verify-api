@@ -12,6 +12,7 @@ from fastapi import Header, Request
 from app.api.deps import SessionDep
 from app.core.errors import AppError
 from app.core.log import set_request_client
+from app.core.rate_limit import RateLimiter, retry_after_header
 from app.models import ApiClient
 from app.repositories.clients import ClientRepository
 
@@ -27,10 +28,12 @@ def hash_api_key(key: str) -> str:
 
 
 async def get_current_client(
+    request: Request,
     session: SessionDep,
     x_api_key: Annotated[str | None, Header()] = None,
 ) -> ApiClient:
-    """Resolve the calling client from ``X-API-Key``; reject unknown or disabled keys."""
+    """Resolve the calling client from ``X-API-Key``; reject unknown or disabled keys and
+    clients over their request rate."""
     if not x_api_key:
         raise AppError("unauthorized", "Missing X-API-Key header")
     client = await ClientRepository(session).get_by_key_hash(hash_api_key(x_api_key))
@@ -39,6 +42,14 @@ async def get_current_client(
     # End the read transaction now so the DB connection is not held while images are processed.
     await session.commit()
     set_request_client(str(client.id))
+    limiter: RateLimiter | None = request.app.state.rate_limiter
+    if limiter is not None and (wait := limiter.acquire(str(client.id))) is not None:
+        raise AppError(
+            "rate_limited",
+            "Too many requests for this API key, slow down",
+            {"limit_per_minute": request.app.state.settings.rate_limit_per_minute},
+            headers=retry_after_header(wait),
+        )
     return client
 
 

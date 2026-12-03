@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,13 +9,15 @@ import numpy as np
 import pytest
 from sqlalchemy import update
 
+from app.api.uploads import read_image
+from app.api.v1 import subjects as subjects_router
 from app.main import create_app
 from app.models import FaceTemplate
 from tests.api.conftest import InlineRunner, create_client_key
 from tests.helpers import PERSON_A, PERSON_B, encode, person_image
 
 if TYPE_CHECKING:
-    from fastapi import FastAPI
+    from fastapi import FastAPI, UploadFile
 
     from app.core.config import Settings
 
@@ -105,6 +108,24 @@ async def test_enroll_needs_between_one_and_five_images(
     six = await _enroll(client, api_key, "emp-4", *[_a(i) for i in range(6)])
     assert six.status_code == 422
     assert six.json()["error"]["code"] == "validation_error"
+
+
+async def test_too_many_enroll_images_are_refused_before_reading(
+    client: httpx.AsyncClient, api_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = 0
+    original = read_image
+
+    async def counting_read(upload: UploadFile, max_bytes: int) -> bytes:
+        nonlocal reads
+        reads += 1
+        return await original(upload, max_bytes)
+
+    monkeypatch.setattr(subjects_router, "read_image", counting_read)
+    response = await _enroll(client, api_key, "emp-4b", *[_a(i) for i in range(6)])
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert reads == 0
 
 
 async def test_enroll_is_all_or_nothing(client: httpx.AsyncClient, api_key: str) -> None:
@@ -208,12 +229,50 @@ async def test_stored_images_are_removed_with_the_subject(
             await _verify(http, key, "emp-11", _a(3))
             assert _count_files(tmp_path) == 3
             await http.delete("/v1/subjects/emp-11", headers={"X-API-Key": key})
-            assert (
-                _count_files(tmp_path) == 1
-            )  # only the verification photo is kept as audit evidence
+            assert _count_files(tmp_path) == 0  # verification photos are biometric data too
+            history = await http.get(
+                "/v1/verifications", params={"subject": "emp-11"}, headers={"X-API-Key": key}
+            )
+            assert len(history.json()["items"]) == 1  # the record itself stays
 
 
 @pytest.mark.parametrize("path", ["/v1/subjects/x/enroll", "/v1/subjects/x/verify"])
 async def test_subject_endpoints_require_a_key(client: httpx.AsyncClient, path: str) -> None:
     response = await client.post(path, files=_files(_a(), field="image"))
     assert response.status_code == 401
+
+
+async def test_too_long_external_id_is_a_validation_error(
+    client: httpx.AsyncClient, api_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    longest = await _enroll(client, api_key, "x" * 255, _a())
+    assert longest.status_code == 200
+
+    async def no_embedding(self: InlineRunner, data: bytes) -> None:
+        raise AssertionError("the photo must not be processed")
+
+    monkeypatch.setattr(InlineRunner, "embed", no_embedding)
+    long_id = "x" * 256
+    enroll = await _enroll(client, api_key, long_id, _a())
+    assert enroll.status_code == 422
+    assert enroll.json()["error"]["code"] == "validation_error"
+    assert (await _verify(client, api_key, long_id, _a())).status_code == 422
+    history = await client.get(
+        "/v1/verifications", params={"subject": long_id}, headers={"X-API-Key": api_key}
+    )
+    assert history.status_code == 422
+
+
+async def test_concurrent_enrolls_replace_instead_of_adding(
+    client: httpx.AsyncClient, api_key: str
+) -> None:
+    assert (await _enroll(client, api_key, "emp-race", _a(1))).status_code == 200
+    for _ in range(5):
+        two, three = await asyncio.gather(
+            _enroll(client, api_key, "emp-race", _a(2), _a(3)),
+            _enroll(client, api_key, "emp-race", _a(4), _a(5), _a(6)),
+        )
+        assert two.status_code == three.status_code == 200
+        probe = await _verify(client, api_key, "emp-race", _a(7))
+        # One enroll wins completely: never a mix of both (5 templates).
+        assert probe.json()["templates_compared"] in (2, 3)

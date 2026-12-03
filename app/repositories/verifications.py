@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import AppError
@@ -79,6 +79,35 @@ class VerificationRepository:
                 verification.client_id, verification.idempotency_key
             )
         return None
+
+    async def with_images_before(self, cutoff: datetime, limit: int) -> Sequence[Verification]:
+        """Verifications made before ``cutoff`` that still reference stored photos."""
+        result = await self._session.execute(
+            select(Verification)
+            .where(
+                Verification.created_at < cutoff,
+                or_(Verification.image1_key.is_not(None), Verification.image2_key.is_not(None)),
+            )
+            .order_by(Verification.created_at)
+            .limit(limit)
+        )
+        return result.scalars().all()
+
+    async def forget_subject_images(self, subject_id: uuid.UUID) -> list[str]:
+        """Drop the photo keys of a subject's verifications. Returns the keys to delete."""
+        result = await self._session.execute(
+            select(Verification).where(
+                Verification.subject_id == subject_id,
+                or_(Verification.image1_key.is_not(None), Verification.image2_key.is_not(None)),
+            )
+        )
+        keys: list[str] = []
+        for verification in result.scalars():
+            keys.extend(k for k in (verification.image1_key, verification.image2_key) if k)
+            verification.image1_key = None
+            verification.image2_key = None
+        await self._session.flush()
+        return keys
 
     async def get(self, client_id: uuid.UUID, verification_id: uuid.UUID) -> Verification | None:
         result = await self._session.execute(

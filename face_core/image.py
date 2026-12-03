@@ -57,12 +57,15 @@ def read_image_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def _decode(data: bytes, max_pixels: int, flag: int) -> tuple[Image, tuple[int, int] | None]:
+def _decode(data: bytes, max_pixels: int, flag: int) -> tuple[Image, tuple[int, int]]:
     """Check the header, then decode. Returns the image and the original (width, height)."""
     if not data:
         raise InvalidImageError("Empty image data")
     size = read_image_size(data)
-    if size is not None and size[0] * size[1] > max_pixels:
+    if size is None:
+        # Without a known size the pixel limit cannot be checked: refuse, never decode blind.
+        raise InvalidImageError("Cannot read the image size, only JPEG and PNG are supported")
+    if size[0] * size[1] > max_pixels:
         raise InvalidImageError(
             f"Image is too large ({size[0]}x{size[1]}), the limit is {max_pixels // 1_000_000} MP"
         )
@@ -90,7 +93,7 @@ def decode_for_analysis(
         for factor in (8, 4, 2):
             if size[0] / factor >= min_width:
                 image, size = _decode(data, max_pixels, _REDUCED_FLAGS[factor])
-                return image, image.shape[1] / size[0] if size else 1.0
+                return image, image.shape[1] / size[0]
     return decode_image(data, max_pixels), 1.0
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, ClassVar
 
 import cv2
@@ -71,3 +72,8 @@ class ColourEngine(FaceEngine):
     def embed(self, image: Image, face: Face) -> Embedding:
         channels = image.reshape(-1, 3).mean(axis=0)
         return l2_normalize(channels - channels.mean())
+
+
+def crash_worker() -> None:
+    """Runs in a worker process and kills it, like an out-of-memory kill would."""
+    os._exit(1)

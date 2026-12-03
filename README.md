@@ -46,6 +46,14 @@ docker compose exec api python -m app.cli create-client --name attendance
 
 Interactive API docs are served at `http://localhost:$API_PORT/docs`.
 
+### Running in production
+
+The API speaks plain HTTP and the API keys travel in headers, so never expose it directly.
+docker compose publishes it on localhost only. Put a reverse proxy with TLS in front of it
+(nginx, Caddy, Traefik) that forwards `https://api.example.uz` to `localhost:$API_PORT`,
+and keep its request body limit at least `5 x MAX_IMAGE_MB + 1` MB. Set `API_BIND` only if
+the proxy runs on another machine, and then limit access with a firewall.
+
 ## Local development
 
 ```sh
@@ -63,7 +71,7 @@ Checks:
 ```sh
 ruff check . && ruff format --check .
 mypy face_core app scripts tests
-pytest                            # needs the PostgreSQL from .env
+pytest                            # needs the PostgreSQL from .env (CI: --require-db)
 ```
 
 ## API examples
@@ -115,7 +123,7 @@ Errors share one format and a stable `code`:
 
 Codes: `no_face`, `multiple_faces`, `low_quality`, `invalid_image`, `payload_too_large`,
 `validation_error`, `unauthorized`, `not_found`, `subject_not_found`, `model_mismatch`,
-`idempotency_conflict`, `server_busy`, `internal_error`.
+`idempotency_conflict`, `rate_limited`, `server_busy`, `internal_error`.
 
 ### Retries and idempotency
 
@@ -123,7 +131,7 @@ Send an `Idempotency-Key` with every verify request. Retrying with the same key 
 stored result (header `Idempotent-Replayed: true`) instead of running the check again. The
 same key with different images gives `409 idempotency_conflict`.
 
-Clients should retry on network errors and on `503` (wait for `Retry-After`). Busy requests
+Clients should retry on network errors and on `429` and `503` (wait for `Retry-After`). Busy requests
 are rejected before they are processed, so they are not written to the history.
 
 ## Configuration
@@ -134,15 +142,23 @@ keys (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`), not a URL.
 | Key | Meaning |
 | --- | --- |
 | `API_PORT` | Port the API listens on |
-| `ADMIN_API_KEY` | Admin key for `/v1/admin/*`. Empty disables the admin API |
+| `ADMIN_API_KEY` | Admin key for `/v1/admin/*`, at least 32 characters (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Empty disables the admin API |
 | `FACE_ENGINE` | `sface` (default) or `buffalo_l` |
 | `THRESHOLD` | Match threshold. Empty uses the engine default (0.363 / 0.40) |
 | `REVIEW_MARGIN` | Width of the `review` zone below the threshold |
 | `WORKERS` | Worker processes, each holds its own copy of the models |
 | `MAX_QUEUE` | Waiting tasks allowed before answering `503` |
+| `MAX_QUEUE_MB` | Image megabytes held by queued and running tasks before answering `503`. Keep it well below the memory limit |
 | `MAX_IMAGE_MB` | Upload size limit |
+| `RATE_LIMIT_PER_MINUTE` | Requests per minute for one API client (`429` above it), `0` turns it off |
 | `LARGEST_FACE_ONLY` | Use the largest face instead of rejecting multi-face photos |
 | `STORE_IMAGES`, `STORAGE_DIR` | Keep uploaded images on local disk (off by default) |
+| `DOCS_ENABLED` | Serve the interactive docs (`/docs`, `/redoc`, `/openapi.json`). `false` hides them |
+| `RETENTION_DAYS` | Age after which `python -m app.cli purge-images` deletes verification photos |
+
+With `STORE_IMAGES` on, run `python -m app.cli purge-images` every day (cron, a scheduled
+job). It deletes the photos of checks older than `RETENTION_DAYS`; the check records stay.
+Reference photos of enrolled people are kept until the person is enrolled again or deleted.
 
 ## Performance
 

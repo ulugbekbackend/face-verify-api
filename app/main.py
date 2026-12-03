@@ -14,7 +14,8 @@ from app.core.config import Settings, get_settings
 from app.core.database import create_engine, create_sessionmaker
 from app.core.errors import register_error_handlers
 from app.core.log import configure_logging
-from app.core.middleware import RequestContextMiddleware
+from app.core.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from app.core.rate_limit import RateLimiter
 from app.storage.local import LocalStorage
 from app.workers.runner import EngineRunner, ProcessPoolRunner
 
@@ -37,6 +38,9 @@ def create_app(settings: Settings | None = None, runner: EngineRunner | None = N
         app.state.sessionmaker = create_sessionmaker(engine)
         app.state.runner = active_runner
         app.state.storage = LocalStorage(settings.storage_dir) if settings.store_images else None
+        app.state.rate_limiter = (
+            RateLimiter(settings.rate_limit_per_minute) if settings.rate_limit_per_minute else None
+        )
         try:
             yield
         finally:
@@ -48,9 +52,12 @@ def create_app(settings: Settings | None = None, runner: EngineRunner | None = N
         version="0.1.0",
         description=API_DESCRIPTION,
         openapi_tags=TAGS,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
         lifespan=lifespan,
     )
     register_error_handlers(app)
+    # The last middleware added runs first: the request id exists before the size check.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
     app.include_router(v1_router)

@@ -42,7 +42,8 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${API_PORT}:${API_PORT}"
+      # Local only by default: put a TLS reverse proxy in front, or set API_BIND to expose it.
+      - "${API_BIND:-127.0.0.1}:${API_PORT}:${API_PORT}"
     cpus: "2"
     mem_limit: 2g
     restart: unless-stopped

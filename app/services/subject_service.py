@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import numpy as np
 
+from app.core.config import MAX_ENROLL_IMAGES
 from app.core.errors import AppError
 from app.models import FaceTemplate, Verification
 from app.repositories.subjects import SubjectRepository
@@ -24,8 +25,6 @@ if TYPE_CHECKING:
     from app.core.config import Settings
     from app.storage.base import Storage
     from app.workers.runner import EngineRunner
-
-MAX_ENROLL_IMAGES = 5
 
 
 class SubjectService:
@@ -67,22 +66,30 @@ class SubjectService:
         subject, created = await self._subjects.get_or_create(client_id, external_id)
         old_keys = [] if created else await self._subjects.delete_templates(subject.id)
         templates = []
-        for data, outcome in zip(images, outcomes, strict=True):
-            if outcome.embedding is None:
-                raise AppError("internal_error", "Embedding is missing")
-            key = await self._storage.save(data) if self._store_images and self._storage else None
-            templates.append(
-                FaceTemplate(
-                    subject_id=subject.id,
-                    embedding=outcome.embedding,
-                    model_name=outcome.model_name,
-                    model_version=outcome.model_version,
-                    quality_score=outcome.quality_score,
-                    image_key=key,
+        new_keys: list[str] = []
+        try:
+            for data, outcome in zip(images, outcomes, strict=True):
+                if outcome.embedding is None:
+                    raise AppError("internal_error", "Embedding is missing")
+                key = None
+                if self._store_images and self._storage:
+                    key = await self._storage.save(data)
+                    new_keys.append(key)
+                templates.append(
+                    FaceTemplate(
+                        subject_id=subject.id,
+                        embedding=outcome.embedding,
+                        model_name=outcome.model_name,
+                        model_version=outcome.model_version,
+                        quality_score=outcome.quality_score,
+                        image_key=key,
+                    )
                 )
-            )
-        await self._subjects.add_templates(templates)
-        await self._session.commit()
+            await self._subjects.add_templates(templates)
+            await self._session.commit()
+        except BaseException:
+            await self._delete_files(new_keys)  # nothing was saved, so drop the new files
+            raise
         await self._delete_files(old_keys)
         return EnrollResponse(
             subject_id=subject.id,
@@ -166,25 +173,34 @@ class SubjectService:
             else outcome.default_threshold
         )
         decision = decide(score, threshold, self._settings.review_margin)
-        if self._store_images and self._storage:
-            verification.image1_key = await self._storage.save(data)
         verification.status = "success"
         verification.score = score
         verification.threshold = threshold
         verification.decision = decision
         verification.is_match = decision == "match"
         verification.duration_ms = int((time.perf_counter() - started) * 1000)
-        winner = await self._verifications.save(verification)
-        if winner is not None:
+        stored: list[str] = []
+        try:
+            if self._store_images and self._storage:
+                verification.image1_key = await self._storage.save(data)
+                stored.append(verification.image1_key)
+            winner = await self._verifications.save(verification)
+        except BaseException:
+            await self._delete_files(stored)  # the row was not stored, so neither is the file
+            raise
+        if winner is not None:  # a concurrent request with the same key finished first
+            await self._delete_files(stored)
             return self._replay(winner, image_hash), True
         return self._response(verification, templates_compared=len(compatible)), False
 
     async def delete(self, client_id: uuid.UUID, external_id: str) -> None:
-        """Remove the subject's reference faces and mark the subject deleted."""
+        """Remove the subject's reference faces and every stored photo of them (references
+        and verification photos), and mark the subject deleted. Check records stay."""
         subject = await self._subjects.get_active(client_id, external_id)
         if subject is None:
             raise AppError("subject_not_found", "Subject not found")
         keys = await self._subjects.delete_templates(subject.id)
+        keys += await self._verifications.forget_subject_images(subject.id)
         await self._subjects.soft_delete(subject)
         await self._session.commit()
         await self._delete_files(keys)

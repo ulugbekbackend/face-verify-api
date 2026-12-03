@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import Header
+from fastapi import Header, Path
 
 Responses = dict[int | str, dict[str, Any]]
 
@@ -22,8 +22,25 @@ IdempotencyKey = Annotated[
     ),
 ]
 
+EXTERNAL_ID_MAX_LENGTH = 255  # the size of subjects.external_id
+
+ExternalId = Annotated[
+    str,
+    Path(
+        min_length=1,
+        max_length=EXTERNAL_ID_MAX_LENGTH,
+        description="Your own id for the person, for example an employee number (1-255 chars).",
+    ),
+]
+
 AUTH_ERRORS: Responses = {
     401: {"description": "`unauthorized`: the `X-API-Key` header is missing, wrong or disabled."},
+    429: {
+        "description": (
+            "`rate_limited`: this API key sent more than `RATE_LIMIT_PER_MINUTE` requests. "
+            "Wait for the `Retry-After` seconds."
+        )
+    },
 }
 
 IMAGE_ERRORS: Responses = {

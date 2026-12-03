@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import httpx
+import pytest
+from pydantic import ValidationError
 
+from app.core.config import Settings
 from tests.api.conftest import ADMIN_KEY, create_client_key
 from tests.helpers import encode, person_image
 
@@ -80,3 +83,16 @@ async def test_unknown_client_id_is_not_found(client: httpx.AsyncClient) -> None
     )
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+def test_a_short_admin_key_is_refused_at_startup() -> None:
+    with pytest.raises(ValidationError, match="at least 32 characters"):
+        Settings(admin_api_key="admin123")
+
+
+def test_a_long_admin_key_or_none_is_accepted() -> None:
+    key = "k" * 32
+    settings = Settings(admin_api_key=key)
+    assert settings.admin_api_key is not None
+    assert settings.admin_api_key.get_secret_value() == key
+    assert Settings(admin_api_key=None).admin_api_key is None
